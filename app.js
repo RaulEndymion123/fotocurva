@@ -16,7 +16,7 @@ const warn = Object.assign({ on: true, hi: 254, lo: 1, any: true, onOrig: false,
 
 /* ---------- foto: apertura ---------- */
 function openFile(f, wait) {
-  if (!f) return; info = null; picked = null; sel = -1; st.orig = st.after = null; S = FC.neutral();
+  if (!f) return; info = null; picked = null; sel = -1; st.orig = st.after = null; S = FC.neutral(); ch = 'RGB';
   $('#empty').hidden = true; $('#app').classList.remove('vuota'); $('#panel').inert = true; $('#bSave').disabled = true; $('#cross').hidden = $('#pick').hidden = true; draw();
   $('#fname').textContent = f.name; $('#fsub').textContent = '';
   wk.postMessage({ t: 'open', file: f, wait });
@@ -83,8 +83,8 @@ $('#bUndo').onclick = () => jump(-1); $('#bRedo').onclick = () => jump(1);
 const bake = c => { c.pts = FC.effective(c).map(([x, y]) => [x, Math.round(y)]); c.t = 1; };
 
 /* ---------- grafico ---------- */
-const box = $('#box'), gc = $('#graph'), g = gc.getContext('2d'), MX = 30, MT = 8;
-const boxH = () => box.clientHeight - (tab === 'livelli' ? 38 : 8);
+let drag = null; const box = $('#box'), gc = $('#graph'), g = gc.getContext('2d'), MX = 30, MT = 8;
+const boxH = () => box.clientHeight - 42; // sotto: la striscia dei tre cursori
 const X = v => MX + v / 255 * (box.clientWidth - 2 * MX), Y = v => boxH() - v / 255 * (boxH() - MT);
 const unX = x => (x - MX) / (box.clientWidth - 2 * MX) * 255, unY = y => (boxH() - y) / (boxH() - MT) * 255;
 const COL = { r: '#ff4d4d', g: '#3ecf72', b: '#5b9bff', l: '#cfcfca' }, KEY = { RGB: ['r', 'g', 'b'], R: ['r'], G: ['g'], B: ['b'], L: ['l'] };
@@ -93,7 +93,7 @@ function draw() {
   if (gc.width !== W || gc.height !== Hh) { gc.width = W; gc.height = Hh; }
   g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h);
   g.strokeStyle = '#2b2b2b'; g.lineWidth = 1; g.beginPath();
-  for (let i = 0; i <= 4; i++) { const v = i * 63.75; g.moveTo(X(v), Y(0)); g.lineTo(X(v), Y(255)); if (tab !== 'livelli') { g.moveTo(X(0), Y(v)); g.lineTo(X(255), Y(v)); } } g.stroke();
+  for (let i = 0; i <= 4; i++) { const v = i * 63.75; g.moveTo(X(v), Y(0)); g.lineTo(X(v), Y(255)); g.moveTo(X(0), Y(v)); g.lineTo(X(255), Y(v)); } g.stroke();
   const keys = KEY[ch], A = st.after || st.orig, O = st.orig;
   if (A) {
     const vals = []; for (const H of [O, A]) for (const k of keys) for (let i = 2; i < 254; i++) vals.push(H[k][i] / H.n);
@@ -107,6 +107,8 @@ function draw() {
     if (changed) for (const k of keys) { path(O, k); g.strokeStyle = keys.length > 1 ? COL[k] : '#fff'; g.globalAlpha = 0.75; g.lineWidth = 1; g.setLineDash([3, 3]); g.stroke(); g.setLineDash([]); }
     g.globalAlpha = 1;
   }
+  const [lb, , lw] = S.lev[ch], y0 = Y(0), hs = [[lb, '#000'], [midX(), '#808080'], [lw, '#fff']];
+  g.fillStyle = '#000a'; if (lb > 0) g.fillRect(X(0), Y(255), X(lb) - X(0), y0 - Y(255)); if (lw < 255) g.fillRect(X(lw), Y(255), X(255) - X(lw), y0 - Y(255));
   if (tab === 'curva') {
     const c = S.cur[ch], p = FC.effective(c), f = FC.curveFn(p);
     g.strokeStyle = '#8a8a86'; g.setLineDash([2, 4]); g.beginPath(); g.moveTo(X(0), Y(0)); g.lineTo(X(255), Y(255)); g.stroke(); g.setLineDash([]);
@@ -115,10 +117,11 @@ function draw() {
     line(f, '#000', 4.5); line(f, ch === 'RGB' || ch === 'L' ? '#fff' : COL[ch.toLowerCase()], 2.2);
     p.forEach(([x, y], i) => { dot(X(x), Y(y), 8, '#0c0c0c'); dot(X(x), Y(y), 6.5, i === sel ? '#e6d3a3' : '#fff'); if (i !== sel) dot(X(x), Y(y), 4, '#0c0c0c'); });
   }
-  if (tab === 'livelli') {
-    const [b, , wv] = S.lev[ch], y = Y(0); g.fillStyle = '#0009'; g.fillRect(X(0), Y(255), X(b) - X(0), y - Y(255)); g.fillRect(X(wv), Y(255), X(255) - X(wv), y - Y(255));
-    [[b, '#000'], [midX(), '#808080'], [wv, '#fff']].forEach(([v, c]) => { g.strokeStyle = '#ffffff80'; g.lineWidth = 1; g.beginPath(); g.moveTo(X(v), Y(255)); g.lineTo(X(v), y); g.stroke(); g.beginPath(); g.moveTo(X(v), y + 1); g.lineTo(X(v) + 11, y + 15); g.lineTo(X(v) + 11, y + 28); g.lineTo(X(v) - 11, y + 28); g.lineTo(X(v) - 11, y + 15); g.closePath(); g.fillStyle = c; g.fill(); g.strokeStyle = '#ddd'; g.lineWidth = 1.5; g.stroke(); });
-  }
+  hs.forEach(([v, c], i) => {
+    const x = X(v), act = drag && drag.lev && drag.k === i;
+    if (act || (i === 0 ? lb > 0 : i === 2 ? lw < 255 : S.lev[ch][1] !== 1)) { g.strokeStyle = act ? '#e6d3a3' : '#ffffff70'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, Y(255)); g.lineTo(x, y0 + 10); g.stroke(); }
+    g.beginPath(); g.moveTo(x, y0 + 10); g.lineTo(x + 11, y0 + 22); g.lineTo(x + 11, y0 + 36); g.lineTo(x - 11, y0 + 36); g.lineTo(x - 11, y0 + 22); g.closePath(); g.fillStyle = c; g.fill(); g.strokeStyle = act ? '#e6d3a3' : '#ddd'; g.lineWidth = act ? 2.5 : 1.5; g.stroke();
+  });
   lamps();
 }
 function line(f, c, w) { g.strokeStyle = c; g.lineWidth = w; g.beginPath(); for (let v = 0; v <= 255; v++) g.lineTo(X(v), Y(f(v))); g.stroke(); }
@@ -132,10 +135,10 @@ function lamps() {
 }
 const midX = () => { const [b, gm, w] = S.lev[ch]; return b + (w - b) * Math.pow(0.5, gm); };
 
-let drag = null;
 box.addEventListener('pointerdown', e => {
-  if (!info || drag || e.target.closest('button') || tab === 'avviso') return; const r = box.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
-  if (tab === 'livelli') { const a = [S.lev[ch][0], midX(), S.lev[ch][2]].map((v, i) => [Math.abs(X(v) - x) + (i === 1 ? 4 : 0), i, v]).sort((p, q) => p[0] - q[0])[0]; if (a[0] > 60) return; drag = { id: e.pointerId, k: a[1], v: a[2], x }; }
+  if (!info || drag || e.target.closest('button')) return; const r = box.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  if (y > Y(0) + 9) { const a = [S.lev[ch][0], midX(), S.lev[ch][2]].map((v, i) => [Math.abs(X(v) - x) + (i === 1 ? 4 : 0), i, v]).sort((p, q) => p[0] - q[0])[0]; if (a[0] > 60) return; drag = { id: e.pointerId, lev: true, k: a[1], v: a[2], x }; sel = -1; draw(); ui(); }
+  else if (tab !== 'curva') return;
   else {
     const c = S.cur[ch], p = FC.effective(c); let i = p.map(([a, b], n) => [Math.hypot(X(a) - x, Y(b) - y), n]).sort((a, b) => a[0] - b[0])[0]; let made = false;
     if (i[0] > 26) {
@@ -149,14 +152,14 @@ box.addEventListener('pointerdown', e => {
 });
 box.addEventListener('pointermove', e => {
   if (!drag || e.pointerId !== drag.id) return; const r = box.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, dv = unX(x) - unX(drag.x);
-  if (tab === 'livelli') {
+  if (drag.lev) {
     const L = S.lev[ch], v = drag.v + dv;
     if (drag.k === 0) L[0] = Math.round(clamp(v, 0, L[2] - 8)); else if (drag.k === 2) L[2] = Math.round(clamp(v, L[0] + 8, 255));
     else L[1] = Math.round(clamp(Math.log(clamp((v - L[0]) / (L[2] - L[0]), 0.002, 0.998)) / Math.log(0.5), 0.2, 5) * 100) / 100;
   } else movePoint(drag.k, drag.p[0] + dv, drag.p[1] + unY(y) - unY(drag.y));
   push();
 });
-const endDrag = e => { if (drag && e.pointerId === drag.id) { drag = null; commit(); } };
+const endDrag = e => { if (drag && e.pointerId === drag.id) { drag = null; commit(); draw(); } };
 box.addEventListener('pointerup', endDrag); box.addEventListener('pointercancel', endDrag);
 function movePoint(i, x, y) { const p = S.cur[ch].pts; p[i] = [Math.round(clamp(x, i ? p[i - 1][0] + 2 : 0, i < p.length - 1 ? p[i + 1][0] - 2 : 255)), Math.round(clamp(y, 0, 255))]; }
 
@@ -167,7 +170,9 @@ new ResizeObserver(draw).observe(box);
 $('#bBig').onclick = () => $('#app').classList.toggle('big');
 $('#bAuto').onclick = () => wk.postMessage({ t: 'auto', ch });
 $('#bLevReset').onclick = () => { S.lev[ch] = [0, 1, 255]; push(); commit(); };
-$('#bCurReset').onclick = () => { S.cur[ch] = FC.neutral().cur[ch]; sel = -1; push(); commit(); };
+// valori scritti a mano: accetta virgola o punto, corregge i valori fuori scala
+const typed = (id, f) => { const e = $(id); e.onfocus = () => e.select(); e.onkeydown = k => { if (k.key === 'Enter') e.blur(); }; e.onchange = () => { const v = parseFloat(e.value.replace(',', '.')); if (Number.isFinite(v)) f(S.lev[ch], v); push(); commit(); }; e.onblur = () => ui(); };
+typed('#oB', (L, v) => { L[0] = Math.round(clamp(v, 0, L[2] - 8)); }); typed('#oW', (L, v) => { L[2] = Math.round(clamp(v, L[0] + 8, 255)); }); typed('#oG', (L, v) => { L[1] = Math.round(clamp(v, 0.2, 5) * 100) / 100; });
 $('#rT').oninput = e => { S.cur[ch].t = e.target.value / 100; push(); }; $('#rT').onchange = commit;
 $('#bDel').onclick = () => { const p = S.cur[ch].pts; if (sel > 0 && sel < p.length - 1) { p.splice(sel, 1); sel = -1; push(); commit(); } };
 $$('.step button').forEach(b => b.onclick = () => { const [a, s] = b.dataset.d, p = S.cur[ch].pts[sel], d = s === '+' ? 1 : -1; movePoint(sel, p[0] + (a === 'x' ? d : 0), p[1] + (a === 'y' ? d : 0)); push(); commit(); });
@@ -185,7 +190,7 @@ function ui() {
   $$('.chans button').forEach(b => { b.setAttribute('aria-selected', b.dataset.ch === ch); b.classList.toggle('mod', !FC.chIsId(S, b.dataset.ch)); });
   $$('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === tab));
   $('#bUndo').disabled = !info || hpos <= 0; $('#bRedo').disabled = !info || hpos >= hist.length - 1;
-  const [b, gm, w] = S.lev[ch], c = S.cur[ch]; $('#oB').value = b; $('#oG').value = nf(gm, 2); $('#oW').value = w;
+  const [b, gm, w] = S.lev[ch], c = S.cur[ch]; [['#oB', b], ['#oG', nf(gm, 2)], ['#oW', w]].forEach(([id, v]) => { const e = $(id); if (document.activeElement !== e) e.value = v; }); $('#bLevReset').disabled = FC.levIsId(S.lev[ch]);
   $('#rT').value = Math.round(c.t * 100); $('#oT').value = Math.round(c.t * 100) + '%';
   const on = sel >= 0 && c.pts[sel]; $('#point').hidden = !on; $('#strength').hidden = !!on;
   if (on) { $('#oX').value = c.pts[sel][0]; $('#oY').value = c.pts[sel][1]; $('#bDel').disabled = sel === 0 || sel === c.pts.length - 1; }
@@ -193,7 +198,7 @@ function ui() {
   $$('#sWhich button').forEach(x => x.setAttribute('aria-pressed', (x.dataset.v === '1') === warn.onOrig)); $$('#sAny button').forEach(x => x.setAttribute('aria-pressed', (x.dataset.v === '1') === warn.any));
   const one = ch !== 'RGB'; $('#sAny').hidden = one; $$('.legend .part').forEach(x => { x.hidden = one || !warn.any; }); $('#n0').textContent = 'Bianchi: ' + (one ? 'canale ' + NAMES[ch] : 'tutti i canali').replace('canale L', 'l'); $('#n2').textContent = 'Neri: ' + (one ? 'canale ' + NAMES[ch] : 'tutti i canali').replace('canale L', 'l');
   $('#rHi').value = warn.hi; $('#oHi').value = warn.hi; $('#rLo').value = warn.lo; $('#oLo').value = warn.lo; $('#cBlink').checked = warn.blink;
-  const a = active(); $$('#presets button').forEach((x, i) => x.classList.toggle('on', i === a)); $('#bPresetDel').hidden = a < BUILTIN.length;
+  const a = active(); $$('#presets .p').forEach((x, i) => x.classList.toggle('on', i === a)); $('#bPresetDel').hidden = a < BUILTIN.length; $('#bPresetSave').hidden = a >= 0;
 }
 
 /* ---------- preset ---------- */
@@ -205,17 +210,19 @@ const applyPreset = (s, p) => { if (p.one) s.cur[ch] = { pts: clone(p.one), t: 1
 const active = () => presets.findIndex(p => p.one ? JSON.stringify(p.one) === JSON.stringify(S.cur[ch].pts) : CH.every(c => JSON.stringify(p.all[c].pts) === JSON.stringify(S.cur[c].pts)));
 function buildPresets() {
   presets = [...BUILTIN, ...mine]; const el = $('#presets'); el.textContent = '';
-  presets.forEach(p => { const b = document.createElement('button'), c = document.createElement('canvas'), s = document.createElement('span'); c.width = c.height = 112; s.textContent = p.name; b.append(c, s); b.onclick = () => { applyPreset(S, p); sel = -1; push(); commit(); }; el.append(b); });
+  presets.forEach(p => { const b = document.createElement('button'), c = document.createElement('canvas'), s = document.createElement('span'); c.width = c.height = 112; s.textContent = p.name; b.className = 'p'; b.append(c, s); b.onclick = () => { applyPreset(S, p); sel = -1; push(); commit(); }; el.append(b); });
+  const tile = (id, t, d, f) => { const b = document.createElement('button'); b.id = id; b.className = 'add'; b.innerHTML = '<i><svg viewBox="0 0 24 24"><path d="' + d + '"/></svg></i><span>' + t + '</span>'; b.onclick = f; el.append(b); };
+  tile('bPresetSave', 'Salva…', 'M12 5v14M5 12h14', savePreset); tile('bPresetDel', 'Elimina', 'M6 6l12 12M18 6 6 18', delPreset);
   askThumbs(); ui();
 }
 let tid = 0; function askThumbs() { if (info) wk.postMessage({ t: 'thumbs', id: ++tid, list: presets.map(p => applyPreset(FC.neutral(), p)) }); }
-$('#bPresetSave').onclick = () => {
+function savePreset() {
   const mod = CH.filter(c => !FC.curIsId(S.cur[c])); if (!mod.length) return toast('Prima modifica la curva, poi salvala come preset.');
   const single = mod.length === 1 && (mod[0] === 'RGB' || mod[0] === 'L');
   $('#nameNote').textContent = single ? 'Potrai applicarlo sia a RGB sia a Luminanza.' : 'Salva le curve di tutti i canali: ' + mod.map(c => NAMES[c]).join(', ') + '.'; $('#iName').value = '';
   const d = $('#dName'); d.returnValue = ''; d.onclose = () => { const n = $('#iName').value.trim(); if (d.returnValue !== 'ok' || !n) return; const p = { name: n }; if (single) p.one = FC.effective(S.cur[mod[0]]).map(q => q.map(Math.round)); else p.all = clone(S.cur); mine.push(p); store.set('presets', mine); buildPresets(); $('#presets').scrollLeft = 1e5; toast('Preset «' + n + '» salvato.'); }; d.showModal();
-};
-$('#bPresetDel').onclick = () => { const i = active() - BUILTIN.length; if (i < 0) return; const [p] = mine.splice(i, 1); store.set('presets', mine); buildPresets(); toast('Preset «' + p.name + '» eliminato.'); };
+}
+function delPreset() { const i = active() - BUILTIN.length; if (i < 0) return; const [p] = mine.splice(i, 1); store.set('presets', mine); buildPresets(); toast('Preset «' + p.name + '» eliminato.'); }
 
 /* ---------- info e salvataggio ---------- */
 const mb = n => nf(n / 1e6, 1) + ' MB', dims = () => info.W + '×' + info.H + ' (' + nf(info.W * info.H / 1e6, 0) + ' MP)';

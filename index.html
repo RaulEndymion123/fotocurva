@@ -47,14 +47,13 @@
       <div class="lamp lo" id="lampLo"></div><div class="lamp hi" id="lampHi"></div>
       <button id="bBig" class="ic sm" aria-label="Ingrandisci il grafico"><svg viewBox="0 0 24 24"><path d="M12 4v16M8 8l4-4 4 4M8 16l4 4 4-4"/></svg></button>
     </div>
-    <nav class="tabs" role="tablist">
-      <button data-tab="livelli" role="tab">Livelli</button><button data-tab="curva" role="tab">Curva</button><button data-tab="avviso" role="tab">Avviso</button>
-    </nav>
-    <div class="pane" id="p-livelli">
-      <div class="nums"><label>Nero<output id="oB">0</output></label><label>Grigio<output id="oG">1,00</output></label><label>Bianco<output id="oW">255</output></label></div>
-      <div class="row acts"><button id="bAuto" class="btn">Auto</button><button id="bLevReset" class="btn">Azzera livelli</button></div>
-      <p class="hint">Trascina i tre cursori sotto il grafico.</p>
+    <div class="lev">
+      <label>Nero<input id="oB" inputmode="numeric" enterkeyhint="done" autocomplete="off" value="0"></label><label>Grigio<input id="oG" inputmode="decimal" enterkeyhint="done" autocomplete="off" value="1,00"></label><label>Bianco<input id="oW" inputmode="numeric" enterkeyhint="done" autocomplete="off" value="255"></label>
+      <button id="bAuto" class="btn">Auto</button><button id="bLevReset" class="btn sq" aria-label="Azzera i cursori"><svg viewBox="0 0 24 24"><path d="M5 5v5h5M5.5 10a7.5 7.5 0 1 1-1 4"/></svg></button>
     </div>
+    <nav class="tabs" role="tablist">
+      <button data-tab="curva" role="tab">Curva</button><button data-tab="avviso" role="tab">Avviso</button>
+    </nav>
     <div class="pane" id="p-curva">
       <div id="presets"></div>
       <div id="strength" class="row"><label for="rT">Intensità</label><input id="rT" type="range" min="0" max="100" value="100"><output id="oT">100%</output></div>
@@ -63,7 +62,6 @@
         <span class="step"><em>Esce</em><button data-d="y-">−</button><output id="oY"></output><button data-d="y+">+</button></span>
         <button id="bDel" class="btn" aria-label="Elimina punto">Elimina</button>
       </div>
-      <div class="row acts"><button id="bCurReset" class="btn">Azzera curva</button><button id="bPresetSave" class="btn">Salva preset</button><button id="bPresetDel" class="btn" hidden>Elimina preset</button></div>
     </div>
     <div class="pane" id="p-avviso">
       <div class="seg" id="sWhich"><button data-v="0">Risultato</button><button data-v="1">Originale</button></div>
