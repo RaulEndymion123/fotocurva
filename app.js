@@ -17,7 +17,7 @@ const warn = Object.assign({ on: true, hi: 254, lo: 1, any: true, onOrig: false,
 /* ---------- foto: apertura ---------- */
 function openFile(f, wait) {
   if (!f) return; info = null; picked = null; sel = -1; st.orig = st.after = null; S = FC.neutral();
-  $('#empty').hidden = true; $('#panel').inert = true; $('#bSave').disabled = true; $('#cross').hidden = $('#pick').hidden = true; draw();
+  $('#empty').hidden = true; $('#app').classList.remove('vuota'); $('#panel').inert = true; $('#bSave').disabled = true; $('#cross').hidden = $('#pick').hidden = true; draw();
   $('#fname').textContent = f.name; $('#fsub').textContent = '';
   wk.postMessage({ t: 'open', file: f, wait });
 }
@@ -254,7 +254,7 @@ wk.onmessage = ({ data: m }) => {
   else if (m.t === 'auto') { S.lev[m.ch] = m.lev; push(); commit(); if (FC.levIsId(m.lev)) toast('L’istogramma occupa già tutta la gamma: nessuna correzione.'); }
   else if (m.t === 'thumbs') { if (m.id === tid) $$('#presets canvas').forEach((c, i) => { if (m.out[i]) c.getContext('2d').drawImage(m.out[i], 0, 0); }); }
   else if (m.t === 'saved') { $('#bSave').disabled = false; $('#panel').inert = false; finish(m); }
-  else if (m.t === 'error') { toast(m.msg, 7000); $('#busy').hidden = true; if (m.save) { $('#bSave').disabled = false; $('#panel').inert = false; } else { info = null; $('#empty').hidden = false; $('#fname').textContent = 'Fotocurva'; $('#bInfo').disabled = true; } }
+  else if (m.t === 'error') { toast(m.msg, 7000); $('#busy').hidden = true; if (m.save) { $('#bSave').disabled = false; $('#panel').inert = false; } else { info = null; $('#empty').hidden = false; $('#app').classList.add('vuota'); $('#fsub').textContent = ''; $('#fname').textContent = 'Fotocurva'; $('#bInfo').disabled = true; } }
 };
 wk.onerror = () => toast('Errore interno. Riapri la foto.', 7000);
 
