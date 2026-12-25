@@ -84,7 +84,7 @@ const bake = c => { c.pts = FC.effective(c).map(([x, y]) => [x, Math.round(y)]);
 
 /* ---------- grafico ---------- */
 let drag = null; const box = $('#box'), gc = $('#graph'), g = gc.getContext('2d'), MX = 30, MT = 8;
-const boxH = () => box.clientHeight - 42; // sotto: la striscia dei tre cursori
+const boxH = () => box.clientHeight - 32; // sotto: la striscia dei tre cursori
 const X = v => MX + v / 255 * (box.clientWidth - 2 * MX), Y = v => boxH() - v / 255 * (boxH() - MT);
 const unX = x => (x - MX) / (box.clientWidth - 2 * MX) * 255, unY = y => (boxH() - y) / (boxH() - MT) * 255;
 const COL = { r: '#ff4d4d', g: '#3ecf72', b: '#5b9bff', l: '#cfcfca' }, KEY = { RGB: ['r', 'g', 'b'], R: ['r'], G: ['g'], B: ['b'], L: ['l'] };
@@ -119,8 +119,8 @@ function draw() {
   }
   hs.forEach(([v, c], i) => {
     const x = X(v), act = drag && drag.lev && drag.k === i;
-    if (act || (i === 0 ? lb > 0 : i === 2 ? lw < 255 : S.lev[ch][1] !== 1)) { g.strokeStyle = act ? '#e6d3a3' : '#ffffff70'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, Y(255)); g.lineTo(x, y0 + 10); g.stroke(); }
-    g.beginPath(); g.moveTo(x, y0 + 10); g.lineTo(x + 11, y0 + 22); g.lineTo(x + 11, y0 + 36); g.lineTo(x - 11, y0 + 36); g.lineTo(x - 11, y0 + 22); g.closePath(); g.fillStyle = c; g.fill(); g.strokeStyle = act ? '#e6d3a3' : '#ddd'; g.lineWidth = act ? 2.5 : 1.5; g.stroke();
+    if (act || (i === 0 ? lb > 0 : i === 2 ? lw < 255 : S.lev[ch][1] !== 1)) { g.strokeStyle = act ? '#e6d3a3' : '#ffffff70'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, Y(255)); g.lineTo(x, y0 + 8); g.stroke(); }
+    g.beginPath(); g.moveTo(x, y0 + 9); g.lineTo(x + 8, y0 + 17); g.lineTo(x + 8, y0 + 27); g.lineTo(x - 8, y0 + 27); g.lineTo(x - 8, y0 + 17); g.closePath(); g.fillStyle = c; g.fill(); g.strokeStyle = act ? '#e6d3a3' : '#ddd'; g.lineWidth = act ? 2.2 : 1.3; g.stroke();
   });
   lamps();
 }
@@ -137,7 +137,8 @@ const midX = () => { const [b, gm, w] = S.lev[ch]; return b + (w - b) * Math.pow
 
 box.addEventListener('pointerdown', e => {
   if (!info || drag || e.target.closest('button')) return; const r = box.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
-  if (y > Y(0) + 9) { const a = [S.lev[ch][0], midX(), S.lev[ch][2]].map((v, i) => [Math.abs(X(v) - x) + (i === 1 ? 4 : 0), i, v]).sort((p, q) => p[0] - q[0])[0]; if (a[0] > 60) return; drag = { id: e.pointerId, lev: true, k: a[1], v: a[2], x }; sel = -1; draw(); ui(); }
+  const far = tab !== 'curva' || FC.effective(S.cur[ch]).every(([a, b]) => Math.hypot(X(a) - x, Y(b) - y) > 24);
+  if (y > Y(0) + 7 || (far && y > Y(0) - 8)) { const a = [S.lev[ch][0], midX(), S.lev[ch][2]].map((v, i) => [Math.abs(X(v) - x) + (i === 1 ? 4 : 0), i, v]).sort((p, q) => p[0] - q[0])[0]; if (a[0] > 60) return; drag = { id: e.pointerId, lev: true, k: a[1], v: a[2], x }; sel = -1; draw(); ui(); }
   else if (tab !== 'curva') return;
   else {
     const c = S.cur[ch], p = FC.effective(c); let i = p.map(([a, b], n) => [Math.hypot(X(a) - x, Y(b) - y), n]).sort((a, b) => a[0] - b[0])[0]; let made = false;
