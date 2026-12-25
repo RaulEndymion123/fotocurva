@@ -128,7 +128,7 @@ function lamps() {
   const c = FC.clipStats(H, warn.hi, warn.lo), i = { R: 0, G: 1, B: 2 }[ch];
   const a = ch === 'RGB' ? (warn.any ? [c.loAny, c.hiAny] : [c.loAll, c.hiAll]) : ch === 'L' ? [c.loL, c.hiL] : [c.lo[i], c.hi[i]];
   lo.textContent = 'Neri ' + pct(a[0]); hi.textContent = 'Bianchi ' + pct(a[1]); lo.classList.toggle('on', a[0] >= 0.0001); hi.classList.toggle('on', a[1] >= 0.0001);
-  $('#q0').textContent = pct(c.hiAll); $('#q1').textContent = pct(c.hiAny - c.hiAll); $('#q2').textContent = pct(c.loAll); $('#q3').textContent = pct(c.loAny - c.loAll);
+  const one = ch !== 'RGB'; $('#q0').textContent = pct(one ? a[1] : c.hiAll); $('#q1').textContent = pct(c.hiAny - c.hiAll); $('#q2').textContent = pct(one ? a[0] : c.loAll); $('#q3').textContent = pct(c.loAny - c.loAll);
 }
 const midX = () => { const [b, gm, w] = S.lev[ch]; return b + (w - b) * Math.pow(0.5, gm); };
 
@@ -161,7 +161,7 @@ box.addEventListener('pointerup', endDrag); box.addEventListener('pointercancel'
 function movePoint(i, x, y) { const p = S.cur[ch].pts; p[i] = [Math.round(clamp(x, i ? p[i - 1][0] + 2 : 0, i < p.length - 1 ? p[i + 1][0] - 2 : 255)), Math.round(clamp(y, 0, 255))]; }
 
 /* ---------- comandi ---------- */
-$$('.chans button').forEach(b => b.onclick = () => { ch = b.dataset.ch; sel = -1; draw(); ui(); askThumbs(); });
+$$('.chans button').forEach(b => b.onclick = () => { ch = b.dataset.ch; sel = -1; sendWarn(); draw(); ui(); askThumbs(); });
 $$('.tabs button').forEach(b => b.onclick = () => { $('#app').classList.toggle('fold', tab === b.dataset.tab && !$('#app').classList.contains('fold')); tab = b.dataset.tab; $('#app').dataset.tab = tab; draw(); ui(); });
 new ResizeObserver(draw).observe(box);
 $('#bBig').onclick = () => $('#app').classList.toggle('big');
@@ -171,7 +171,8 @@ $('#bCurReset').onclick = () => { S.cur[ch] = FC.neutral().cur[ch]; sel = -1; pu
 $('#rT').oninput = e => { S.cur[ch].t = e.target.value / 100; push(); }; $('#rT').onchange = commit;
 $('#bDel').onclick = () => { const p = S.cur[ch].pts; if (sel > 0 && sel < p.length - 1) { p.splice(sel, 1); sel = -1; push(); commit(); } };
 $$('.step button').forEach(b => b.onclick = () => { const [a, s] = b.dataset.d, p = S.cur[ch].pts[sel], d = s === '+' ? 1 : -1; movePoint(sel, p[0] + (a === 'x' ? d : 0), p[1] + (a === 'y' ? d : 0)); push(); commit(); });
-const setWarn = () => { store.set('warn', warn); wk.postMessage({ t: 'warn', w: warn }); $('#over').classList.toggle('blink', warn.blink); draw(); ui(); };
+const sendWarn = () => wk.postMessage({ t: 'warn', w: { ...warn, ch } });
+const setWarn = () => { store.set('warn', warn); sendWarn(); $('#over').classList.toggle('blink', warn.blink); draw(); ui(); };
 $('#bWarn').onclick = () => { warn.on = !warn.on; setWarn(); };
 $$('#sWhich button').forEach(b => b.onclick = () => { warn.onOrig = b.dataset.v === '1'; setWarn(); });
 $$('#sAny button').forEach(b => b.onclick = () => { warn.any = b.dataset.v === '1'; setWarn(); });
@@ -190,6 +191,7 @@ function ui() {
   if (on) { $('#oX').value = c.pts[sel][0]; $('#oY').value = c.pts[sel][1]; $('#bDel').disabled = sel === 0 || sel === c.pts.length - 1; }
   $('#bWarn').setAttribute('aria-pressed', warn.on);
   $$('#sWhich button').forEach(x => x.setAttribute('aria-pressed', (x.dataset.v === '1') === warn.onOrig)); $$('#sAny button').forEach(x => x.setAttribute('aria-pressed', (x.dataset.v === '1') === warn.any));
+  const one = ch !== 'RGB'; $('#sAny').hidden = one; $$('.legend .part').forEach(x => { x.hidden = one || !warn.any; }); $('#n0').textContent = 'Bianchi: ' + (one ? 'canale ' + NAMES[ch] : 'tutti i canali').replace('canale L', 'l'); $('#n2').textContent = 'Neri: ' + (one ? 'canale ' + NAMES[ch] : 'tutti i canali').replace('canale L', 'l');
   $('#rHi').value = warn.hi; $('#oHi').value = warn.hi; $('#rLo').value = warn.lo; $('#oLo').value = warn.lo; $('#cBlink').checked = warn.blink;
   const a = active(); $$('#presets button').forEach((x, i) => x.classList.toggle('on', i === a)); $('#bPresetDel').hidden = a < BUILTIN.length;
 }
@@ -247,7 +249,7 @@ addEventListener('popstate', () => { const d = document.querySelector('dialog[op
 /* ---------- messaggi dal worker ---------- */
 wk.onmessage = ({ data: m }) => {
   if (m.t === 'progress') { const b = $('#busy'); b.hidden = !m.label; if (m.label) { b.firstChild.textContent = m.label; b.querySelector('b').style.width = (m.v || 0) * 100 + '%'; } }
-  else if (m.t === 'opened') { if (!info && history.state !== 1) history.pushState(1, ''); info = m.info; count = 0; hist = [JSON.stringify(S)]; hpos = 0; savedAt = hist[0]; V.auto = true; $('#fsub').textContent = info.W + '×' + info.H; $('#bInfo').disabled = false; sendView(); wk.postMessage({ t: 'warn', w: warn }); askThumbs(); draw(); ui(); }
+  else if (m.t === 'opened') { if (!info && history.state !== 1) history.pushState(1, ''); info = m.info; count = 0; hist = [JSON.stringify(S)]; hpos = 0; savedAt = hist[0]; V.auto = true; $('#fsub').textContent = info.W + '×' + info.H; $('#bInfo').disabled = false; sendView(); sendWarn(); askThumbs(); draw(); ui(); }
   else if (m.t === 'stats') { if (m.which === 'orig') { st.orig = m.H; if (!m.exact || FC.isNeutral(S)) st.after = m.H; if (m.exact) { draw(); return; } $('#panel').inert = false; $('#bSave').disabled = false; } else { st.after = m.H; st.exact = m.exact; } draw(); }
   else if (m.t === 'times') info.times = m.v;
   else if (m.t === 'picked') { picked = m; placeCross(); draw(); }

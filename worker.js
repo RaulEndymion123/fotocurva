@@ -5,7 +5,7 @@ let photo, over, pctx, octx;
 let P = null;                       // foto aperta
 let params = FC.neutral(), T = null;
 let view = { w: 1, h: 1, s: 1, ox: 0, oy: 0 };
-let warn = { on: true, hi: 254, lo: 1, any: true, onOrig: false };
+let warn = { on: true, hi: 254, lo: 1, any: true, onOrig: false, ch: 'RGB' };
 let showOrig = false, dirtyBase = true, dirtyOut = true, dirtyMask = true, raf = 0, job = 0, exactTimer = 0, maskTimer = 0;
 const post = (t, o, tr) => postMessage(Object.assign({ t }, o), tr || []);
 const chan = new MessageChannel(); let wake = null; chan.port1.onmessage = () => { const w = wake; wake = null; w && w(); };
@@ -51,17 +51,17 @@ async function open(file, wait) {
 /* passata completa su tutti i pixel: istogrammi, campione, mappa dei pixel estremi */
 async function analyse(id) {
   const { W, H, full, space, w } = P, fit = Math.min(view.w / W, view.h / H), k = Math.max(1, Math.ceil(1 / fit)), rows = Math.max(1, Math.round(1e6 / W / k)) * k, bw = Math.ceil(W / k), bh = Math.ceil(H / k), nb = bw * bh;
-  const B = { k, bw, bh, hi1: new Uint32Array(nb), hi3: new Uint32Array(nb), lo1: new Uint32Array(nb), lo3: new Uint32Array(nb) };
-  const hist = newHist(), step = Math.max(1, Math.floor(W * H / 400000)) | 1, smp = new Uint32Array(Math.ceil(W * H / step) + 1); let ns = 0, next = 0, left = 0, all;
-  const c = ctxOf(W, rows, space), end = new Promise(r => { all = r; });
+  const B = { k, bw, bh }; for (const n of FC.MAPS) B[n] = new Uint32Array(nb);
+  const hist = newHist(), step = Math.max(1, Math.floor(W * H / 400000)) | 1, smp = new Uint32Array(Math.ceil(W * H / step) + 1); let ns = 0, next = 0; const wait = [];
+  const c = ctxOf(W, rows, space);
   for (let y0 = 0; y0 < H; y0 += rows) {
     const h = Math.min(rows, H - y0); c.drawImage(full, 0, y0, W, h, 0, 0, W, h);
     const d = c.getImageData(0, 0, W, h).data, q = new Uint32Array(d.buffer);
     for (; next < (y0 + h) * W; next += step) smp[ns++] = q[next - y0 * W];
-    left++; await hand({ buf: d.buffer, W, h, y0, k, w }, r => { mergeHist(hist, r.H); const o = r.y0 / k * bw; for (const n of ['hi1', 'hi3', 'lo1', 'lo3']) B[n].set(r[n], o); if (!--left) all(); });
+    let ok; wait.push(new Promise(r => { ok = r; })); await hand({ buf: d.buffer, W, h, y0, k, w }, r => { mergeHist(hist, r.H); const o = r.y0 / k * bw; for (const n of FC.MAPS) B[n].set(r.M[n], o); ok(); });
     await tick(); await calm(); if (id !== job) return;
   }
-  if (left) await end; if (id !== job) return;
+  await Promise.all(wait); if (id !== job || hist.n !== W * H) return;
   P.B = B; P.hist = hist; P.smp = new Uint8ClampedArray(smp.buffer, 0, ns * 4); P.smpOut = new Uint8ClampedArray(ns * 4);
   post('stats', { which: 'orig', H: hist, exact: true }); dirtyMask = true; stats(); schedule();
 }
@@ -89,7 +89,7 @@ function frame() {
   }
   if (dirtyMask && !maskTimer) maskTimer = setTimeout(() => { maskTimer = 0; mask(); }, 60);
 }
-/* rosso = bianchi, blu = neri; tinta piena: tutti i canali, righe: solo uno o due */
+/* rosso = bianchi, blu = neri; le righe (uno o due canali) solo con RGB */
 const C_HI3 = 0xFF2A2AFF, C_LO3 = 0xFFFF5A1E, S_HI = [0xFF2A2AFF, 0x502A2AFF], S_LO = [0xFFFF5A1E, 0x50FF5A1E];
 function mask() {
   dirtyMask = false; if (!P) return;
@@ -97,19 +97,24 @@ function mask() {
   if (!warn.on || !P.r) return;
   const { hi, lo, any } = warn, onO = warn.onOrig || showOrig;
   const mxm = (d, i) => Math.max(d[i], d[i + 1], d[i + 2]), mnm = (d, i) => Math.min(d[i], d[i + 1], d[i + 2]);
+  // con un canale scelto conta solo quello; con RGB si distingue tra tutti i canali (tinta piena) e uno o due (righe)
+  const one = warn.ch !== 'RGB', ci = { R: 0, G: 1, B: 2 }[warn.ch], [wr, wg, wb] = P.w;
+  const val = ci >= 0 ? (d, i) => d[i + ci] : (d, i) => Math.round(wr * d[i] + wg * d[i + 1] + wb * d[i + 2]);
   if (view.s >= 1 || !P.B) {
-    const d = onO ? P.base.data : P.out.data, M = octx.createImageData(P.r[2], P.r[3]), q = new Uint32Array(M.data.buffer);
-    const mw = P.r[2]; for (let i = 0, j = 0; i < d.length; i += 4, j++) { const x = mxm(d, i), n = mnm(d, i); q[j] = n >= hi ? C_HI3 : x <= lo ? C_LO3 : any ? (x >= hi ? S_HI[(j % mw + (j / mw | 0)) >> 3 & 1] : n <= lo ? S_LO[(j % mw + (j / mw | 0)) >> 3 & 1] : 0) : 0; }
+    const d = onO ? P.base.data : P.out.data, M = octx.createImageData(P.r[2], P.r[3]), q = new Uint32Array(M.data.buffer), mw = P.r[2];
+    if (one) for (let i = 0, j = 0; i < d.length; i += 4, j++) { const v = val(d, i); q[j] = v >= hi ? C_HI3 : v <= lo ? C_LO3 : 0; }
+    else for (let i = 0, j = 0; i < d.length; i += 4, j++) { const x = mxm(d, i), n = mnm(d, i); q[j] = n >= hi ? C_HI3 : x <= lo ? C_LO3 : any ? (x >= hi ? S_HI[(j % mw + (j / mw | 0)) >> 3 & 1] : n <= lo ? S_LO[(j % mw + (j / mw | 0)) >> 3 & 1] : 0) : 0; }
     octx.putImageData(M, P.r[0], P.r[1]); return;
   }
-  const B = P.B; if (!B) return;
-  const run = a => { const s = new Uint8ClampedArray(a.buffer); if (onO || T.id) return s; const o = B.tmp && B.tmp.pop() || new Uint8ClampedArray(s.length); apply(s, o, T); return o; };
-  B.tmp = B.pool ? B.pool.slice() : null;
-  const h3 = run(B.hi3), l3 = run(B.lo3), h1 = any ? run(B.hi1) : null, l1 = any ? run(B.lo1) : null;
-  if (!(onO || T.id)) B.pool = [h3, l3, h1, l1].filter(Boolean);
+  const B = P.B, pool = B.pool || (B.pool = []); let used = 0;
+  const run = a => { const s = new Uint8ClampedArray(a.buffer); if (onO || T.id) return s; const o = pool[used] || (pool[used] = new Uint8ClampedArray(s.length)); used++; apply(s, o, T); return o; };
   if (!B.ctx) B.ctx = new OffscreenCanvas(B.bw, B.bh).getContext('2d');
   const M = B.ctx.createImageData(B.bw, B.bh), q = new Uint32Array(M.data.buffer);
-  for (let j = 0, i = 0; j < q.length; j++, i += 4) q[j] = mnm(h3, i) >= hi ? C_HI3 : mxm(l3, i) <= lo ? C_LO3 : any ? (mxm(h1, i) >= hi ? S_HI[(j % B.bw + (j / B.bw | 0)) >> 3 & 1] : mnm(l1, i) <= lo ? S_LO[(j % B.bw + (j / B.bw | 0)) >> 3 & 1] : 0) : 0;
+  if (one) { const h = run(B['h' + warn.ch]), l = run(B['l' + warn.ch]); for (let j = 0, i = 0; j < q.length; j++, i += 4) q[j] = val(h, i) >= hi ? C_HI3 : val(l, i) <= lo ? C_LO3 : 0; }
+  else {
+    const h3 = run(B.hi3), l3 = run(B.lo3), h1 = any ? run(B.hi1) : null, l1 = any ? run(B.lo1) : null;
+    for (let j = 0, i = 0; j < q.length; j++, i += 4) q[j] = mnm(h3, i) >= hi ? C_HI3 : mxm(l3, i) <= lo ? C_LO3 : any ? (mxm(h1, i) >= hi ? S_HI[(j % B.bw + (j / B.bw | 0)) >> 3 & 1] : mnm(l1, i) <= lo ? S_LO[(j % B.bw + (j / B.bw | 0)) >> 3 & 1] : 0) : 0;
+  }
   B.ctx.putImageData(M, 0, 0); octx.imageSmoothingEnabled = view.s * B.k < 0.95;
   octx.drawImage(B.ctx.canvas, view.ox, view.oy, B.bw * B.k * view.s, B.bh * B.k * view.s);
 }
@@ -124,13 +129,13 @@ function stats() {
   }, 30);
 }
 async function exact(id, t) {
-  const { W, H, full, space, w } = P, rows = Math.max(1, Math.round(1e6 / W)), c = ctxOf(W, rows, space), h = newHist(); let left = 0, all; const end = new Promise(r => { all = r; });
+  const { W, H, full, space, w } = P, rows = Math.max(1, Math.round(1e6 / W)), c = ctxOf(W, rows, space), h = newHist(), wait = [];
   for (let y = 0; y < H; y += rows) {
     const n = Math.min(rows, H - y); c.drawImage(full, 0, y, W, n, 0, 0, W, n);
-    left++; await hand({ buf: c.getImageData(0, 0, W, n).data.buffer, T: t, w }, r => { mergeHist(h, r.H); if (!--left) all(); });
+    let ok; wait.push(new Promise(r => { ok = r; })); await hand({ buf: c.getImageData(0, 0, W, n).data.buffer, T: t, w }, r => { mergeHist(h, r.H); ok(); });
     await tick(); if (id !== job || t !== T || saving) return;
   }
-  if (left) await end; if (id === job && t === T) post('stats', { which: 'after', H: h, exact: true });
+  await Promise.all(wait); if (id === job && t === T && h.n === W * H) post('stats', { which: 'after', H: h, exact: true });
 }
 let saving = false;
 async function save({ quality, hdr }) {

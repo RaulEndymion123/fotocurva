@@ -109,28 +109,36 @@ function addHist(H, d, w, n) {
   H.n += n >> 2;
 }
 function mergeHist(A, B) { A.n += B.n; for (const k of ['r', 'g', 'b', 'l', 'mx', 'mn']) { const a = A[k], b = B[k]; for (let i = 0; i < 256; i++) a[i] += b[i]; } }
-/* istogrammi e, per ogni blocco k x k, i pixel piu' vicini a bianco e nero */
+/* istogrammi e, per ogni blocco k x k, i pixel piu' vicini a bianco e nero: nell'insieme (hi1, hi3, lo1, lo3) e per singolo canale (hR, lR, ... hL, lL) */
+const MAPS = ['hi1', 'hi3', 'lo1', 'lo3', 'hR', 'lR', 'hG', 'lG', 'hB', 'lB', 'hL', 'lL'];
 function scanStrip(d, W, h, k, w) {
   const H = newHist(), { r: hr, g: hg, b: hb, l: hl, mx: hx, mn: hn } = H, wr = Math.round(w[0] * 65536), wg = Math.round(w[1] * 65536), wb = 65536 - wr - wg;
   const q = new Uint32Array(d.buffer, d.byteOffset, W * h), bw = Math.ceil(W / k), n = bw * Math.ceil(h / k);
   const hi1 = new Uint32Array(n), hi3 = new Uint32Array(n), lo1 = new Uint32Array(n).fill(0xFFFFFFFF), lo3 = new Uint32Array(n).fill(0xFFFFFFFF);
   const a1 = new Int16Array(n).fill(-1), a3 = new Int16Array(n).fill(-1), b1 = new Int16Array(n).fill(256), b3 = new Int16Array(n).fill(256);
+  const m = {}; for (const n0 of MAPS.slice(4)) m[n0] = new Uint32Array(n);
+  const { hR, lR, hG, lG, hB, lB, hL, lL } = m, K = new Int16Array(n * 8); for (let j = 0; j < K.length; j++) K[j] = j & 1 ? 256 : -1;
   for (let y = 0, i = 0; y < h; y++) {
     const row = (y / k | 0) * bw;
     for (let bx = 0, x = 0; bx < bw; bx++) {
+      const o = (row + bx) * 8; let r1 = K[o], r0 = K[o + 1], g1 = K[o + 2], g0 = K[o + 3], v1 = K[o + 4], v0 = K[o + 5], l1 = K[o + 6], l0 = K[o + 7];
       const e = x + k < W ? x + k : W, j = row + bx; let a = a1[j], b = a3[j], c = b1[j], z = b3[j];
       for (; x < e; x++, i++) {
         const p = q[i], r = p & 255, g = p >> 8 & 255, v = p >> 16 & 255;
-        hr[r]++; hg[g]++; hb[v]++; hl[(r * wr + g * wg + v * wb + 32768) >> 16]++;
+        hr[r]++; hg[g]++; hb[v]++; const l = (r * wr + g * wg + v * wb + 32768) >> 16; hl[l]++;
         let mx = r, mn = g; if (g > r) { mx = g; mn = r; } if (v > mx) mx = v; else if (v < mn) mn = v;
         hx[mx]++; hn[mn]++;
         if (mx > a) { a = mx; hi1[j] = p; } if (mn > b) { b = mn; hi3[j] = p; }
         if (mn < c) { c = mn; lo1[j] = p; } if (mx < z) { z = mx; lo3[j] = p; }
+        if (r > r1) { r1 = r; hR[j] = p; } if (r < r0) { r0 = r; lR[j] = p; }
+        if (g > g1) { g1 = g; hG[j] = p; } if (g < g0) { g0 = g; lG[j] = p; }
+        if (v > v1) { v1 = v; hB[j] = p; } if (v < v0) { v0 = v; lB[j] = p; }
+        if (l > l1) { l1 = l; hL[j] = p; } if (l < l0) { l0 = l; lL[j] = p; }
       }
-      a1[j] = a; a3[j] = b; b1[j] = c; b3[j] = z;
+      K[o] = r1; K[o + 1] = r0; K[o + 2] = g1; K[o + 3] = g0; K[o + 4] = v1; K[o + 5] = v0; K[o + 6] = l1; K[o + 7] = l0; a1[j] = a; a3[j] = b; b1[j] = c; b3[j] = z;
     }
   }
-  H.n = W * h; return { H, hi1, hi3, lo1, lo3 };
+  H.n = W * h; return { H, M: { hi1, hi3, lo1, lo3, ...m } };
 }
 function clipStats(H, hi, lo) {
   const up = h => { let s = 0; for (let i = hi; i < 256; i++) s += h[i]; return s / H.n; };
@@ -284,5 +292,5 @@ function assemble(fresh, orig, J, gain) {
   return [...head, ...tables, scan, map];
 }
 
-G.FC = { CH, WEIGHTS, clamp, curveFn, levelsFn, neutral, effective, levIsId, curIsId, chIsId, isNeutral, stageFn, buildLut, apply, curveInput, newHist, addHist, mergeHist, scanStrip, clipStats, percentile, autoLevels, parseJpeg, findGainMap, readExif, iccName, iccSpace, has, assemble };
+G.FC = { CH, WEIGHTS, clamp, curveFn, levelsFn, neutral, effective, levIsId, curIsId, chIsId, isNeutral, stageFn, buildLut, apply, curveInput, newHist, addHist, mergeHist, scanStrip, MAPS, clipStats, percentile, autoLevels, parseJpeg, findGainMap, readExif, iccName, iccSpace, has, assemble };
 })(typeof self !== 'undefined' ? self : globalThis);
