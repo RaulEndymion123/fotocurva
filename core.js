@@ -108,6 +108,30 @@ function addHist(H, d, w, n) {
   }
   H.n += n >> 2;
 }
+function mergeHist(A, B) { A.n += B.n; for (const k of ['r', 'g', 'b', 'l', 'mx', 'mn']) { const a = A[k], b = B[k]; for (let i = 0; i < 256; i++) a[i] += b[i]; } }
+/* istogrammi e, per ogni blocco k x k, i pixel piu' vicini a bianco e nero */
+function scanStrip(d, W, h, k, w) {
+  const H = newHist(), { r: hr, g: hg, b: hb, l: hl, mx: hx, mn: hn } = H, wr = Math.round(w[0] * 65536), wg = Math.round(w[1] * 65536), wb = 65536 - wr - wg;
+  const q = new Uint32Array(d.buffer, d.byteOffset, W * h), bw = Math.ceil(W / k), n = bw * Math.ceil(h / k);
+  const hi1 = new Uint32Array(n), hi3 = new Uint32Array(n), lo1 = new Uint32Array(n).fill(0xFFFFFFFF), lo3 = new Uint32Array(n).fill(0xFFFFFFFF);
+  const a1 = new Int16Array(n).fill(-1), a3 = new Int16Array(n).fill(-1), b1 = new Int16Array(n).fill(256), b3 = new Int16Array(n).fill(256);
+  for (let y = 0, i = 0; y < h; y++) {
+    const row = (y / k | 0) * bw;
+    for (let bx = 0, x = 0; bx < bw; bx++) {
+      const e = x + k < W ? x + k : W, j = row + bx; let a = a1[j], b = a3[j], c = b1[j], z = b3[j];
+      for (; x < e; x++, i++) {
+        const p = q[i], r = p & 255, g = p >> 8 & 255, v = p >> 16 & 255;
+        hr[r]++; hg[g]++; hb[v]++; hl[(r * wr + g * wg + v * wb + 32768) >> 16]++;
+        let mx = r, mn = g; if (g > r) { mx = g; mn = r; } if (v > mx) mx = v; else if (v < mn) mn = v;
+        hx[mx]++; hn[mn]++;
+        if (mx > a) { a = mx; hi1[j] = p; } if (mn > b) { b = mn; hi3[j] = p; }
+        if (mn < c) { c = mn; lo1[j] = p; } if (mx < z) { z = mx; lo3[j] = p; }
+      }
+      a1[j] = a; a3[j] = b; b1[j] = c; b3[j] = z;
+    }
+  }
+  H.n = W * h; return { H, hi1, hi3, lo1, lo3 };
+}
 function clipStats(H, hi, lo) {
   const up = h => { let s = 0; for (let i = hi; i < 256; i++) s += h[i]; return s / H.n; };
   const dn = h => { let s = 0; for (let i = 0; i <= lo; i++) s += h[i]; return s / H.n; };
@@ -200,7 +224,7 @@ function readExif(u, seg) {
   if (!seg) return null;
   try {
     const t = seg.p + 6, T = tiff(u, t), i0 = readIfd(u, t, T, T.u32(4), seg.e), ex = readIfd(u, t, T, i0[0x8769], seg.e), gps = readIfd(u, t, T, i0[0x8825], seg.e);
-    return { make: i0[0x010F], model: i0[0x0110], orient: i0[0x0112] || 1, date: ex[0x9003] || i0[0x0132], time: ex[0x829A], f: ex[0x829D], iso: ex[0x8827], ev: ex[0x9204], focal: ex[0x920A], f35: ex[0xA405], lens: ex[0xA434], gps: 2 in gps && 4 in gps && !(gps[2] === 0 && gps[4] === 0) };
+    return { make: i0[0x010F], model: i0[0x0110], orient: i0[0x0112] || 1, date: ex[0x9003] || i0[0x0132], time: ex[0x829A], f: ex[0x829D], iso: ex[0x8827], ev: ex[0x9204], focal: ex[0x920A], f35: ex[0xA405], lens: ex[0xA434], gps: gps[2] > 0 || gps[4] > 0 };
   } catch (e) { return null; }
 }
 /* copia dell'EXIF originale senza la vecchia miniatura, che non corrisponderebbe piu' */
@@ -260,5 +284,5 @@ function assemble(fresh, orig, J, gain) {
   return [...head, ...tables, scan, map];
 }
 
-G.FC = { CH, WEIGHTS, clamp, curveFn, levelsFn, neutral, effective, levIsId, curIsId, chIsId, isNeutral, stageFn, buildLut, apply, curveInput, newHist, addHist, clipStats, percentile, autoLevels, parseJpeg, findGainMap, readExif, iccName, iccSpace, has, assemble };
+G.FC = { CH, WEIGHTS, clamp, curveFn, levelsFn, neutral, effective, levIsId, curIsId, chIsId, isNeutral, stageFn, buildLut, apply, curveInput, newHist, addHist, mergeHist, scanStrip, clipStats, percentile, autoLevels, parseJpeg, findGainMap, readExif, iccName, iccSpace, has, assemble };
 })(typeof self !== 'undefined' ? self : globalThis);

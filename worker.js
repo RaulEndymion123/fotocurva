@@ -1,6 +1,6 @@
 /* Fotocurva - lavoro sui pixel, fuori dal thread dell'interfaccia */
 importScripts('core.js');
-const { newHist, addHist, apply, buildLut, WEIGHTS } = FC;
+const { newHist, addHist, mergeHist, apply, buildLut, WEIGHTS } = FC;
 let photo, over, pctx, octx;
 let P = null;                       // foto aperta
 let params = FC.neutral(), T = null;
@@ -12,62 +12,58 @@ const chan = new MessageChannel(); let wake = null; chan.port1.onmessage = () =>
 const waiters = []; const tick = () => new Promise(r => { waiters.push(r); if (!wake) { wake = () => { waiters.splice(0).forEach(f => f()); }; chan.port2.postMessage(0); } });
 const ctxOf = (w, h, space) => new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true, colorSpace: space, alpha: false });
 
-async function open(file) {
+/* squadra di aiutanti: ogni striscia va al primo libero */
+const team = Array.from({ length: FC.clamp((navigator.hardwareConcurrency || 4) - 2, 1, 4) }, () => { const w = new Worker('analisi.js'); w.busy = 0; w.onmessage = e => { w.busy--; const f = w.q.shift(); f(e.data); freed.splice(0).forEach(g => g()); }; w.q = []; return w; });
+const freed = [], nap = ms => new Promise(r => setTimeout(r, ms));
+async function hand(msg, done) { for (;;) { const w = team.reduce((a, b) => b.busy < a.busy ? b : a); if (w.busy < 2) { w.busy++; w.q.push(done); w.postMessage(msg, [msg.buf]); return; } await new Promise(r => freed.push(r)); } }
+let lastEdit = 0; const calm = async () => { while (performance.now() - lastEdit < 150) await nap(60); };
+
+async function open(file, wait) {
   const id = ++job; clearTimeout(exactTimer);
   if (P) { P.full.close(); P.small.close(); P = null; }
   post('progress', { label: 'Apro la foto…' });
-  const u = new Uint8Array(await file.arrayBuffer()), J = FC.parseJpeg(u);
+  const t0 = performance.now(), u = new Uint8Array(await file.arrayBuffer()), t1 = performance.now(), J = FC.parseJpeg(u);
   if (!J) return post('error', { msg: u[0] === 0xFF && u[1] === 0xD8 ? 'Il file JPG sembra danneggiato.' : 'Questo file non è un JPG. Fotocurva apre solo foto JPG.' });
   const icc = FC.iccName(u, J.segs), space = FC.iccSpace(u, J.segs);
   let full;
   try { full = await createImageBitmap(new Blob([u.subarray(0, J.end)], { type: 'image/jpeg' })); }
   catch (e) { return post('error', { msg: 'Non riesco a decodificare la foto: potrebbe essere troppo grande per la memoria disponibile.' }); }
   if (id !== job) return full.close();
+  const t2 = performance.now();
   const W = full.width, H = full.height, m = Math.min(1, 2048 / Math.max(W, H));
   const sw = Math.max(1, Math.round(W * m)), sh = Math.max(1, Math.round(H * m));
-  const sc = ctxOf(sw, sh, space); sc.imageSmoothingQuality = 'high'; sc.drawImage(full, 0, 0, sw, sh);
+  const sc = ctxOf(sw, sh, space); sc.imageSmoothingQuality = 'medium'; sc.drawImage(full, 0, 0, sw, sh);
+  const sd = sc.getImageData(0, 0, sw, sh).data;
   const small = sc.canvas.transferToImageBitmap();
   const exif = FC.readExif(u, J.segs.find(s => s.k === 'exif')), gain = FC.findGainMap(u, J.end);
   const xmp = J.segs.find(s => s.k === 'xmp');
-  P = { u, J, full, small, W, H, m: sw / W, space, gain, exif, w: WEIGHTS[space], ready: false, sctx: ctxOf(1, 1, space) };
+  P = { u, J, full, small, W, H, m: sw / W, space, gain, exif, w: WEIGHTS[space], ready: true, sctx: ctxOf(1, 1, space) };
   const tc = ctxOf(112, 112, space), q = Math.min(sw, sh); tc.imageSmoothingQuality = 'high';
   tc.drawImage(small, (sw - q) / 2, (sh - q) / 2, q, q, 0, 0, 112, 112); P.thumb = tc.getImageData(0, 0, 112, 112);
+  // stima immediata dalla versione ridotta: si puo' gia' lavorare mentre procede l'analisi completa
+  const st = Math.max(1, Math.floor(sw * sh / 400000)), s32 = new Uint32Array(sd.buffer), ns = Math.floor(s32.length / st), sm = new Uint32Array(ns); for (let i = 0; i < ns; i++) sm[i] = s32[i * st];
+  P.smp = new Uint8ClampedArray(sm.buffer); P.smpOut = new Uint8ClampedArray(ns * 4); P.hist = newHist(); addHist(P.hist, sd, P.w); P.B = null;
   params = FC.neutral(); T = buildLut(params, space); showOrig = false; dirtyBase = dirtyOut = dirtyMask = true;
   post('opened', { info: { name: file.name, size: u.length, W, H, icc, space, exif, samp: J.sof.nc === 1 ? 'grigi' : { 0x11: '4:4:4', 0x21: '4:2:2', 0x22: '4:2:0' }[J.sof.samp] || '?', hdr: !!gain, motion: !!(xmp && FC.has(u, xmp.p, xmp.e, 'MotionPhoto="1"')) } });
-  await analyse(id);
+  post('stats', { which: 'orig', H: P.hist }); post('progress', {}); frame();
+  const t3 = performance.now(); await analyse(id); if (id === job) post('times', { v: [wait || 0, t1 - t0, t2 - t1, t3 - t2, performance.now() - t3] });
 }
 /* passata completa su tutti i pixel: istogrammi, campione, mappa dei pixel estremi */
 async function analyse(id) {
-  const { W, H, full, space, w } = P, rows = Math.max(16, Math.min(256, Math.floor(2.2e6 / W)));
-  const fit = Math.min(view.w / W, view.h / H), k = Math.max(1, Math.ceil(1 / fit)), bw = Math.ceil(W / k), bh = Math.ceil(H / k), nb = bw * bh;
+  const { W, H, full, space, w } = P, fit = Math.min(view.w / W, view.h / H), k = Math.max(1, Math.ceil(1 / fit)), rows = Math.max(1, Math.round(1e6 / W / k)) * k, bw = Math.ceil(W / k), bh = Math.ceil(H / k), nb = bw * bh;
   const B = { k, bw, bh, hi1: new Uint32Array(nb), hi3: new Uint32Array(nb), lo1: new Uint32Array(nb), lo3: new Uint32Array(nb) };
-  const kh1 = new Uint8Array(nb), kh3 = new Uint8Array(nb), kl1 = new Uint8Array(nb).fill(255), kl3 = new Uint8Array(nb).fill(255);
-  const first = new Uint8Array(nb), hist = newHist(), step = Math.max(1, Math.floor(W * H / 400000)) | 1, smp = new Uint32Array(Math.ceil(W * H / step) + 1); let ns = 0, next = 0;
-  const c = ctxOf(W, rows, space);
+  const hist = newHist(), step = Math.max(1, Math.floor(W * H / 400000)) | 1, smp = new Uint32Array(Math.ceil(W * H / step) + 1); let ns = 0, next = 0, left = 0, all;
+  const c = ctxOf(W, rows, space), end = new Promise(r => { all = r; });
   for (let y0 = 0; y0 < H; y0 += rows) {
     const h = Math.min(rows, H - y0); c.drawImage(full, 0, y0, W, h, 0, 0, W, h);
-    const d = c.getImageData(0, 0, W, h).data, q = new Uint32Array(d.buffer); addHist(hist, d, w);
+    const d = c.getImageData(0, 0, W, h).data, q = new Uint32Array(d.buffer);
     for (; next < (y0 + h) * W; next += step) smp[ns++] = q[next - y0 * W];
-    for (let y = 0, i = 0; y < h; y++) {
-      const rowB = ((y0 + y) / k | 0) * bw;
-      for (let bx = 0, x = 0; bx < bw; bx++) {
-        const e = Math.min(W, x + k), j = rowB + bx; let a = kh1[j], b = kh3[j], l = kl1[j], z = kl3[j];
-        if (!first[j]) { first[j] = 1; const p = q[i]; B.hi1[j] = B.hi3[j] = B.lo1[j] = B.lo3[j] = p; }
-        for (; x < e; x++, i++) {
-          const p = q[i], r = p & 255, g = p >> 8 & 255, v = p >> 16 & 255;
-          const mx = r > g ? (r > v ? r : v) : (g > v ? g : v), mn = r < g ? (r < v ? r : v) : (g < v ? g : v);
-          if (mx > a) { a = mx; B.hi1[j] = p; } if (mn > b) { b = mn; B.hi3[j] = p; }
-          if (mn < l) { l = mn; B.lo1[j] = p; } if (mx < z) { z = mx; B.lo3[j] = p; }
-        }
-        kh1[j] = a; kh3[j] = b; kl1[j] = l; kl3[j] = z;
-      }
-    }
-    if (y0 % (rows * 4) === 0) post('progress', { label: 'Analizzo tutti i pixel…', v: (y0 + h) / H });
-    await tick(); if (id !== job) return;
+    left++; await hand({ buf: d.buffer, W, h, y0, k, w }, r => { mergeHist(hist, r.H); const o = r.y0 / k * bw; for (const n of ['hi1', 'hi3', 'lo1', 'lo3']) B[n].set(r[n], o); if (!--left) all(); });
+    await tick(); await calm(); if (id !== job) return;
   }
-  P.B = B; P.hist = hist; P.smp = new Uint8ClampedArray(smp.buffer, 0, ns * 4); P.smpOut = new Uint8ClampedArray(ns * 4); P.ready = true;
-  post('stats', { which: 'orig', H: hist }); post('progress', {});
-  dirtyMask = true; stats(); schedule();
+  if (left) await end; if (id !== job) return;
+  P.B = B; P.hist = hist; P.smp = new Uint8ClampedArray(smp.buffer, 0, ns * 4); P.smpOut = new Uint8ClampedArray(ns * 4);
+  post('stats', { which: 'orig', H: hist, exact: true }); dirtyMask = true; stats(); schedule();
 }
 function schedule() { if (!raf) raf = requestAnimationFrame(frame); }
 function rect() {
@@ -93,17 +89,17 @@ function frame() {
   }
   if (dirtyMask && !maskTimer) maskTimer = setTimeout(() => { maskTimer = 0; mask(); }, 60);
 }
-/* rosso: bianco pieno, arancio: 1-2 canali al massimo, blu: nero pieno, azzurro: 1-2 canali a zero */
-const C_HI3 = 0xFF2A2AFF, C_HI1 = 0xFF12A5FF, C_LO3 = 0xFFFF5A1E, C_LO1 = 0xFFFFD24A;
+/* rosso = bianchi, blu = neri; tinta piena: tutti i canali, righe: solo uno o due */
+const C_HI3 = 0xFF2A2AFF, C_LO3 = 0xFFFF5A1E, S_HI = [0xFF2A2AFF, 0x502A2AFF], S_LO = [0xFFFF5A1E, 0x50FF5A1E];
 function mask() {
   dirtyMask = false; if (!P) return;
   if (over.width !== view.w || over.height !== view.h) { over.width = view.w; over.height = view.h; } else octx.clearRect(0, 0, view.w, view.h);
   if (!warn.on || !P.r) return;
   const { hi, lo, any } = warn, onO = warn.onOrig || showOrig;
   const mxm = (d, i) => Math.max(d[i], d[i + 1], d[i + 2]), mnm = (d, i) => Math.min(d[i], d[i + 1], d[i + 2]);
-  if (view.s >= 1) {
+  if (view.s >= 1 || !P.B) {
     const d = onO ? P.base.data : P.out.data, M = octx.createImageData(P.r[2], P.r[3]), q = new Uint32Array(M.data.buffer);
-    for (let i = 0, j = 0; i < d.length; i += 4, j++) { const x = mxm(d, i), n = mnm(d, i); q[j] = n >= hi ? C_HI3 : x <= lo ? C_LO3 : any ? (x >= hi ? C_HI1 : n <= lo ? C_LO1 : 0) : 0; }
+    const mw = P.r[2]; for (let i = 0, j = 0; i < d.length; i += 4, j++) { const x = mxm(d, i), n = mnm(d, i); q[j] = n >= hi ? C_HI3 : x <= lo ? C_LO3 : any ? (x >= hi ? S_HI[(j % mw + (j / mw | 0)) >> 3 & 1] : n <= lo ? S_LO[(j % mw + (j / mw | 0)) >> 3 & 1] : 0) : 0; }
     octx.putImageData(M, P.r[0], P.r[1]); return;
   }
   const B = P.B; if (!B) return;
@@ -113,7 +109,7 @@ function mask() {
   if (!(onO || T.id)) B.pool = [h3, l3, h1, l1].filter(Boolean);
   if (!B.ctx) B.ctx = new OffscreenCanvas(B.bw, B.bh).getContext('2d');
   const M = B.ctx.createImageData(B.bw, B.bh), q = new Uint32Array(M.data.buffer);
-  for (let j = 0, i = 0; j < q.length; j++, i += 4) q[j] = mnm(h3, i) >= hi ? C_HI3 : mxm(l3, i) <= lo ? C_LO3 : any ? (mxm(h1, i) >= hi ? C_HI1 : mnm(l1, i) <= lo ? C_LO1 : 0) : 0;
+  for (let j = 0, i = 0; j < q.length; j++, i += 4) q[j] = mnm(h3, i) >= hi ? C_HI3 : mxm(l3, i) <= lo ? C_LO3 : any ? (mxm(h1, i) >= hi ? S_HI[(j % B.bw + (j / B.bw | 0)) >> 3 & 1] : mnm(l1, i) <= lo ? S_LO[(j % B.bw + (j / B.bw | 0)) >> 3 & 1] : 0) : 0;
   B.ctx.putImageData(M, 0, 0); octx.imageSmoothingEnabled = view.s * B.k < 0.95;
   octx.drawImage(B.ctx.canvas, view.ox, view.oy, B.bw * B.k * view.s, B.bh * B.k * view.s);
 }
@@ -122,18 +118,19 @@ function stats() {
   if (!P || !P.ready || statT) return;
   statT = setTimeout(() => {
     statT = 0; if (!P || !P.ready) return; clearTimeout(exactTimer);
-    if (T.id) return post('stats', { which: 'after', H: P.hist, exact: true });
+    if (T.id) return post('stats', { which: 'after', H: P.hist, exact: !!P.B });
     const h = newHist(); apply(P.smp, P.smpOut, T); addHist(h, P.smpOut, P.w); post('stats', { which: 'after', H: h, exact: false });
-    exactTimer = setTimeout(exact, 700, job, T);
+    if (P.B) exactTimer = setTimeout(exact, 700, job, T);
   }, 30);
 }
 async function exact(id, t) {
-  const { W, H, full, space, w } = P, rows = Math.max(16, Math.min(128, Math.floor(1.1e6 / W))), c = ctxOf(W, rows, space), h = newHist();
+  const { W, H, full, space, w } = P, rows = Math.max(1, Math.round(1e6 / W)), c = ctxOf(W, rows, space), h = newHist(); let left = 0, all; const end = new Promise(r => { all = r; });
   for (let y = 0; y < H; y += rows) {
-    const n = Math.min(rows, H - y); c.drawImage(full, 0, y, W, n, 0, 0, W, n); const d = c.getImageData(0, 0, W, n).data; apply(d, d, t); addHist(h, d, w);
+    const n = Math.min(rows, H - y); c.drawImage(full, 0, y, W, n, 0, 0, W, n);
+    left++; await hand({ buf: c.getImageData(0, 0, W, n).data.buffer, T: t, w }, r => { mergeHist(h, r.H); if (!--left) all(); });
     await tick(); if (id !== job || t !== T || saving) return;
   }
-  post('stats', { which: 'after', H: h, exact: true });
+  if (left) await end; if (id === job && t === T) post('stats', { which: 'after', H: h, exact: true });
 }
 let saving = false;
 async function save({ quality, hdr }) {
@@ -175,9 +172,9 @@ async function thumbs(list, id) {
 onmessage = ({ data: m }) => {
   switch (m.t) {
     case 'init': photo = m.photo; over = m.over; pctx = photo.getContext('2d', { colorSpace: 'display-p3' }); octx = over.getContext('2d'); break;
-    case 'open': open(m.file).catch(e => post('error', { msg: 'Non riesco ad aprire la foto (' + (e.message || e) + ').' })); break;
-    case 'view': view = m.v; dirtyBase = true; if (P) schedule(); break;
-    case 'params': params = m.p; if (P) { T = buildLut(params, P.space); dirtyOut = dirtyMask = true; schedule(); stats(); } break;
+    case 'open': open(m.file, m.wait).catch(e => post('error', { msg: 'Non riesco ad aprire la foto (' + (e.message || e) + ').' })); break;
+    case 'view': view = m.v; lastEdit = P ? performance.now() : 0; dirtyBase = true; if (P) schedule(); break;
+    case 'params': params = m.p; lastEdit = performance.now(); if (P) { T = buildLut(params, P.space); dirtyOut = dirtyMask = true; schedule(); stats(); } break;
     case 'warn': warn = m.w; dirtyMask = true; if (P) schedule(); break;
     case 'orig': showOrig = m.on; dirtyOut = dirtyMask = true; if (P) schedule(); break;
     case 'auto': auto(m.ch); break;

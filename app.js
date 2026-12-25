@@ -15,11 +15,11 @@ const st = { orig: null, after: null, exact: true };
 const warn = Object.assign({ on: true, hi: 254, lo: 1, any: true, onOrig: false, blink: true }, store.get('warn', {}));
 
 /* ---------- foto: apertura ---------- */
-function openFile(f) {
+function openFile(f, wait) {
   if (!f) return; info = null; picked = null; sel = -1; st.orig = st.after = null; S = FC.neutral();
   $('#empty').hidden = true; $('#panel').inert = true; $('#bSave').disabled = true; $('#cross').hidden = $('#pick').hidden = true; draw();
   $('#fname').textContent = f.name; $('#fsub').textContent = '';
-  wk.postMessage({ t: 'open', file: f });
+  wk.postMessage({ t: 'open', file: f, wait });
 }
 const ask = () => $('#file').click();
 $('#bOpen').onclick = $('#bOpen2').onclick = ask;
@@ -220,7 +220,7 @@ const mb = n => nf(n / 1e6, 1) + ' MB', dims = () => info.W + '×' + info.H + ' 
 $('#bInfo').onclick = () => {
   const x = info.exif || {}, rows = [['Nome', info.name], ['Dimensioni', dims()], ['Peso', mb(info.size)], ['Fotocamera', [x.make, x.model && x.model.replace(x.make + ' ', '')].filter(Boolean).join(' ')],
   ['Data', x.date && x.date.replace(/^(\d+):(\d+):(\d+)/, '$3/$2/$1')], ['Scatto', [x.iso && 'ISO ' + x.iso, x.time && (x.time < 0.5 ? '1/' + Math.round(1 / x.time) : nf(x.time, 1)) + ' s', x.f && 'f/' + nf(x.f, 1), x.f35 && x.f35 + ' mm', Number.isFinite(x.ev) && 'EV ' + nf(x.ev, 1)].filter(Boolean).join(' · ')],
-  ['Profilo colore', info.icc || 'non indicato (sRGB)'], ['Compressione colore', info.samp], ['Dati HDR', info.hdr ? 'presenti' : 'assenti'], ['Posizione GPS', !info.exif ? 'nessun dato di scatto' : x.gps ? 'presente' : 'assente (Android può rimuoverla)'], info.motion && ['Foto in movimento', 'sì: la copia conterrà solo la foto']];
+  ['Profilo colore', info.icc || 'non indicato (sRGB)'], ['Compressione colore', info.samp], ['Dati HDR', info.hdr ? 'presenti' : 'assenti'], ['Posizione GPS', !info.exif ? 'nessun dato di scatto' : x.gps ? 'presente' : 'assente (rimossa da Android)'], info.motion && ['Foto in movimento', 'sì: la copia conterrà solo la foto'], info.times && ['Tempi (s)', ['ricezione', 'lettura', 'decodifica', 'anteprima', 'analisi'].map((n, i) => n + ' ' + nf(info.times[i] / 1000, 1)).join(' · ')]];
   const dl = $('#info'); dl.textContent = ''; rows.filter(r => r && r[1]).forEach(r => { const a = document.createElement('dt'), b = document.createElement('dd'); a.textContent = r[0]; b.textContent = r[1]; dl.append(a, b); }); $('#dInfo').showModal();
 };
 let quality = store.get('q', 1); const qUi = () => $$('#sQ button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === quality)); $$('#sQ button').forEach(b => b.onclick = () => { quality = +b.dataset.v; store.set('q', quality); qUi(); });
@@ -248,7 +248,8 @@ addEventListener('popstate', () => { const d = document.querySelector('dialog[op
 wk.onmessage = ({ data: m }) => {
   if (m.t === 'progress') { const b = $('#busy'); b.hidden = !m.label; if (m.label) { b.firstChild.textContent = m.label; b.querySelector('b').style.width = (m.v || 0) * 100 + '%'; } }
   else if (m.t === 'opened') { if (!info && history.state !== 1) history.pushState(1, ''); info = m.info; count = 0; hist = [JSON.stringify(S)]; hpos = 0; savedAt = hist[0]; V.auto = true; $('#fsub').textContent = info.W + '×' + info.H; $('#bInfo').disabled = false; sendView(); wk.postMessage({ t: 'warn', w: warn }); askThumbs(); draw(); ui(); }
-  else if (m.t === 'stats') { if (m.which === 'orig') { st.orig = st.after = m.H; $('#panel').inert = false; $('#bSave').disabled = false; } else { st.after = m.H; st.exact = m.exact; } draw(); }
+  else if (m.t === 'stats') { if (m.which === 'orig') { st.orig = m.H; if (!m.exact || FC.isNeutral(S)) st.after = m.H; if (m.exact) { draw(); return; } $('#panel').inert = false; $('#bSave').disabled = false; } else { st.after = m.H; st.exact = m.exact; } draw(); }
+  else if (m.t === 'times') info.times = m.v;
   else if (m.t === 'picked') { picked = m; placeCross(); draw(); }
   else if (m.t === 'auto') { S.lev[m.ch] = m.lev; push(); commit(); if (FC.levIsId(m.lev)) toast('L’istogramma occupa già tutta la gamma: nessuna correzione.'); }
   else if (m.t === 'thumbs') { if (m.id === tid) $$('#presets canvas').forEach((c, i) => { if (m.out[i]) c.getContext('2d').drawImage(m.out[i], 0, 0); }); }
@@ -260,7 +261,13 @@ wk.onerror = () => toast('Errore interno. Riapri la foto.', 7000);
 buildPresets(); setWarn();
 (async () => {
   if (!location.search.includes('shared')) return; history.replaceState(null, '', './');
-  try { const c = await caches.open('fc-shared'), r = await c.match('foto'); if (!r) return; const n = decodeURIComponent(r.headers.get('X-Name') || 'foto.jpg'), b = await r.blob(); await c.delete('foto'); openFile(new File([b], n, { type: 'image/jpeg' })); }
-  catch (e) { toast('Non riesco a leggere la foto condivisa. Aprila con «Apri foto».'); }
+  const b = $('#busy'); b.hidden = false; b.firstChild.textContent = 'Ricevo la foto…'; $('#empty').hidden = true;
+  try {
+    // prima chiede il file al service worker (gia' in memoria), poi alla copia su disco
+    const sw = navigator.serviceWorker && navigator.serviceWorker.controller; let f = null;
+    if (sw) f = await new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = e => r(e.data); setTimeout(r, 1500, null); sw.postMessage('foto', [c.port2]); });
+    if (!f) { const c = await caches.open('fc-shared'), r = await c.match('foto'); if (r) { f = new File([await r.blob()], decodeURIComponent(r.headers.get('X-Name') || 'foto.jpg'), { type: 'image/jpeg' }); await c.delete('foto'); } }
+    if (!f) throw 0; openFile(f, performance.now());
+  } catch (e) { b.hidden = true; $('#empty').hidden = false; toast('Non riesco a leggere la foto condivisa. Aprila con «Apri foto».'); }
 })();
 if ('serviceWorker' in navigator) { const had = !!navigator.serviceWorker.controller; navigator.serviceWorker.register('sw.js').catch(() => { }); navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !info && $('#busy').hidden) location.reload(); }); }
